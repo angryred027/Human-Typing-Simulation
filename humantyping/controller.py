@@ -62,7 +62,7 @@ class TypingController:
         return self._pause.is_set()
 
     def start(self, text, wpm, rhythm, layout, start_delay, focus_once=None, is_focused=None,
-              make_paraphraser=None, coding_indent="tab") -> None:
+              make_paraphraser=None, coding_indent="tab", start_pos=0.0) -> None:
         if self.is_running():
             return
         self._pause.clear()
@@ -71,7 +71,8 @@ class TypingController:
         self._is_focused = is_focused
         self._coding_indent = coding_indent
         self._thread = threading.Thread(
-            target=self._run, args=(text, wpm, rhythm, layout, start_delay, focus_once, make_paraphraser),
+            target=self._run,
+            args=(text, wpm, rhythm, layout, start_delay, focus_once, make_paraphraser, start_pos),
             daemon=True)
         self._thread.start()
 
@@ -119,23 +120,29 @@ class TypingController:
                 return
             time.sleep(min(remaining, 0.02))
 
-    def _run(self, text, wpm, rhythm, layout, start_delay, focus_once, make_paraphraser) -> None:
+    def _run(self, text, wpm, rhythm, layout, start_delay, focus_once, make_paraphraser, start_pos) -> None:
         from pynput.keyboard import Controller, Key
         from . import winutil
 
         text = to_ascii(text)
+        total = len(text)
+        offset = min(int(max(0.0, min(1.0, start_pos)) * total), total)  # start position in the text
+        effective = text[offset:]
+        if not effective:
+            self._set_state("idle")
+            return
+
         paraphraser = None
         if make_paraphraser:
             self._set_state("loading")
             paraphraser = make_paraphraser()
         try:
-            _, history = build_history(text, target_wpm=wpm, layout=layout, rhythm=rhythm,
+            _, history = build_history(effective, target_wpm=wpm, layout=layout, rhythm=rhythm,
                                        paraphraser=paraphraser)
         except ValueError:
             self._set_state("idle")
             return
 
-        total = len(text)
         total_time = history[-1][0] if history else 0.0
         keyboard = Controller()
         newline_shift = rhythm == "messaging"  # Shift+Enter avoids sending the message
@@ -153,7 +160,8 @@ class TypingController:
 
         self._set_state("typing")
         if self.on_progress:
-            self.on_progress({"percent": 0.0, "typed": 0, "total": total, "eta": total_time, "caret": 0})
+            self.on_progress({"percent": 100.0 * offset / total if total else 0.0,
+                              "typed": offset, "total": total, "eta": total_time, "caret": offset})
 
         last_t = 0.0
         for t, action, current in history:
@@ -194,7 +202,7 @@ class TypingController:
                     else:
                         winutil.send_char(ch)
 
-            typed = len(current)
+            typed = offset + len(current)
             if self.on_progress:
                 self.on_progress({
                     "percent": 100.0 * typed / total if total else 100.0,

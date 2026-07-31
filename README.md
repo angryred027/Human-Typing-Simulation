@@ -46,6 +46,10 @@ window with **Select Window** (or leave it on the current focus), then
 **Start**. You have `start_delay` seconds to focus the target before typing
 begins.
 
+The bar under the text is a **start-position slider**: drag it to begin typing
+from anywhere in the text (the highlighted caret shows the spot). During a run
+it fills to show progress; when idle it sets where the next run starts.
+
 ### Controls
 
 | Control                    | Action                                                     |
