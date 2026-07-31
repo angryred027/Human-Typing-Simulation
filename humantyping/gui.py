@@ -384,8 +384,10 @@ class App(tk.Tk):
         self.text_view.tag_configure("caret", foreground="#d64545",
                                      font=("Segoe UI", 10, "bold"), underline=True)
 
-        self.progress = ttk.Progressbar(pad, mode="determinate", maximum=100)
-        self.progress.pack(fill="x", pady=(10, 2))
+        self.pos_var = tk.DoubleVar(value=0.0)
+        self.pos_scale = ttk.Scale(pad, from_=0, to=100, orient="horizontal",
+                                   variable=self.pos_var, command=self._on_pos_change)
+        self.pos_scale.pack(fill="x", pady=(10, 2))
         self.progress_label = ttk.Label(pad, text="", anchor="center")
         self.progress_label.pack(fill="x")
 
@@ -428,6 +430,23 @@ class App(tk.Tk):
             self.text_view.tag_add("caret", start, f"{start} + 1 chars")
             self.text_view.see(start)
         self.text_view.configure(state="disabled")
+
+    def _mark_position(self, char_index, text_len):
+        self.text_view.tag_remove("caret", "1.0", "end")
+        if 0 <= char_index < text_len:
+            start = self.text_view.index(f"1.0 + {char_index} chars")
+            self.text_view.tag_add("caret", start, f"{start} + 1 chars")
+            self.text_view.see(start)
+
+    def _on_pos_change(self, value):
+        if self.controller.is_running():
+            return  # slider is showing live progress, not a start position
+        text = self.text_view.get("1.0", "end-1c")
+        n = len(text)
+        char_index = int(float(value) / 100.0 * n)
+        self._mark_position(char_index, n)
+        self.progress_label.configure(
+            text=f"start at {float(value):.0f}%  ·  char {char_index}/{n}" if n else "")
 
     def _action_label(self):
         st = self.controller.state
@@ -484,11 +503,13 @@ class App(tk.Tk):
         if model_path and config.RHYTHM_PRESETS[self.settings["rhythm"]].get("prob_paraphrase", 0) > 0:
             from .paraphrase import Paraphraser
             make_paraphraser = lambda: Paraphraser(model_path)
+        start_pos = self.pos_var.get() / 100.0
         self.controller.start(text=text, wpm=self.settings["wpm"], rhythm=self.settings["rhythm"],
                               layout=self.settings["layout"], start_delay=self.settings["start_delay"],
                               focus_once=focus_once, is_focused=is_focused,
                               make_paraphraser=make_paraphraser,
-                              coding_indent=self.settings.get("coding_indent", "tab"))
+                              coding_indent=self.settings.get("coding_indent", "tab"),
+                              start_pos=start_pos)
 
     def on_cancel(self):
         self.controller.cancel()
@@ -543,7 +564,7 @@ class App(tk.Tk):
     # --- controller callbacks (main thread) ---
     def _on_progress(self, d):
         self._caret = d["caret"]
-        self.progress["value"] = d["percent"]
+        self.pos_var.set(d["percent"])
         eta = d["eta"]
         eta_txt = f"{int(eta // 60)}m {int(eta % 60)}s" if eta >= 60 else f"{int(eta)}s"
         self.progress_label.configure(
@@ -556,6 +577,7 @@ class App(tk.Tk):
     def _on_state(self, st):
         self._refresh()
         self._update_tray()
+        self.pos_scale.state(["!disabled"] if st in ("idle", "done") else ["disabled"])
         if st == "typing":
             play_toggle_sound(True)
         elif st in ("paused", "done", "idle"):
